@@ -3,7 +3,7 @@ let g={addColorStop(){}};let mockContext=new Proxy({createRadialGradient(){retur
 
 
 const source=require('fs').readFileSync(require('path').join(__dirname,'..','index.html'),'utf8').split('<script>')[1].split('</script>')[0];
-new Function('document','requestAnimationFrame',source+"let realTerrain=terrain,realRocks=rocks;terrain=()=>0;rocks=[];let specimen={radius:1,headRatio:1,tailRatio:1,n:[node(30,1.5,30),node(20,1.5,30),node(10,1.5,30),node(40,1.5,30)],parts:[{anchor:0,size:1,shape:.5,taper:1,sides:8}]};meshContacts(specimen);let narrow=specimen.n[3].y;specimen.n.forEach(n=>n.y=1.5);specimen.parts[0].shape=3;meshContacts(specimen);let broad=specimen.n[3].y;terrain=realTerrain;rocks=realRocks;reset();for(let i=0;i<1500;i++)step();draw();if(!(broad>narrow))throw Error('Shape contact check failed');if(45+births-deaths!==agents.length)throw Error('Population accounting mismatch');if(!agents.every(a=>a.n.every(n=>Number.isFinite(n.x+n.y+n.z))))throw Error('Non-finite body position');console.log(JSON.stringify({narrowHeight:narrow,broadHeight:broad,shapeAffectsContact:broad>narrow,wetCells:WM.reduce((a,b)=>a+b,0),gridCells:WM.length,waterFoods:foods.filter(f=>f.kind==='plant'&&!f.land).length,population:agents.length,births,deaths,balance:45+births-deaths===agents.length,finite:agents.every(a=>a.n.every(n=>Number.isFinite(n.x+n.y+n.z)))}));")(document,requestAnimationFrame);
+new Function('document','requestAnimationFrame',source+"let realTerrain=terrain,realRocks=rocks;terrain=()=>0;rocks=[];let specimen={radius:1,headRatio:1,tailRatio:1,n:[node(30,1.5,30),node(20,1.5,30),node(10,1.5,30),node(40,1.5,30)],parts:[{anchor:0,size:1,shape:.5,taper:1,sides:8}]};meshContacts(specimen);let narrow=specimen.n[3].y;specimen.n.forEach(n=>n.y=1.5);specimen.parts[0].shape=3;meshContacts(specimen);let broad=specimen.n[3].y;terrain=realTerrain;rocks=realRocks;reset();for(let i=0;i<1500;i++)step();draw();if(!(broad>narrow))throw Error('Shape contact check failed');if(FOUNDERS+births-deaths!==agents.length)throw Error('Population accounting mismatch');if(!agents.every(a=>a.n.every(n=>Number.isFinite(n.x+n.y+n.z))))throw Error('Non-finite body position');console.log(JSON.stringify({narrowHeight:narrow,broadHeight:broad,shapeAffectsContact:broad>narrow,wetCells:WM.reduce((a,b)=>a+b,0),gridCells:WM.length,waterFoods:foods.filter(f=>f.kind==='plant'&&!f.land).length,population:agents.length,births,deaths,balance:FOUNDERS+births-deaths===agents.length,finite:agents.every(a=>a.n.every(n=>Number.isFinite(n.x+n.y+n.z)))}));")(document,requestAnimationFrame);
 
 new Function('document','requestAnimationFrame',source+`
   const paddle=siblingTrial(2.8), spike=siblingTrial(.3), repeat=siblingTrial(2.8);
@@ -19,4 +19,19 @@ new Function('document','requestAnimationFrame',source+`
     throw Error('Joint actuation must be local and conserve linear impulse');
   showTrial();
   console.log(document.getElementById('trialResult').innerHTML.replace(/<svg[\\s\\S]*?<\\/svg>/g,'').replace(/<[^>]+>/g,' '));
+`)(document,requestAnimationFrame);
+
+new Function('document','requestAnimationFrame',source+`
+  if(agents.length!==12)throw Error('Unexpected founding population');
+  agents=[agents[0]];foods=[];$('foodrate').value=0;
+  const a=agents[0];
+  a.age=1000;a.energy=160;a.mealsSinceBirth=2;
+  step();
+  if(births!==0)throw Error('Two meals must not qualify for reproduction');
+  const head=a.n[0];
+  foods.push({x:head.x,y:head.y,z:head.z,land:false,kind:'plant'});
+  step();
+  if(births!==1 || a.mealsSinceBirth!==0 || a.birthCooldown!==1500)
+    throw Error('A qualifying meal must start exactly one reproductive recovery');
+  if(!recovery.size)throw Error('Eating a plant must delay local regrowth');
 `)(document,requestAnimationFrame);
