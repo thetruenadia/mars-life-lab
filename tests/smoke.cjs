@@ -35,3 +35,26 @@ new Function('document','requestAnimationFrame',source+`
     throw Error('A qualifying meal must start exactly one reproductive recovery');
   if(!recovery.size)throw Error('Eating a plant must delay local regrowth');
 `)(document,requestAnimationFrame);
+
+new Function('document','requestAnimationFrame',source+`
+  let specimen=agents[0];
+  for(let i=0;i<500&&!specimen.parts.length;i++){
+    specimen=creature(S/2,60,S/2,specimen);
+  }
+  if(!specimen.parts.length)throw Error('Missing joint for replay check');
+  agents=[specimen];step();
+  const baseline=JSON.stringify({agents,foods,ticks,births,deaths,plantMeals,meatMeals});
+  const live=feedbackReplay(specimen,false),frozen=feedbackReplay(specimen,true);
+  if(JSON.stringify(live)!==JSON.stringify(feedbackReplay(specimen,false))||
+      baseline!==JSON.stringify({agents,foods,ticks,births,deaths,plantMeals,meatMeals}))
+    throw Error('Feedback replay must be repeatable and isolated');
+  for(const result of [live,frozen])if(!Number.isFinite(result.spent+result.forward+result.meals))
+    throw Error('Invalid feedback replay metrics');
+  for(let i=0;i<120;i++){
+    specimen=creature(S/2,60,S/2,specimen);
+    const inputs=Object.fromEntries(senses.map(k=>[k,.1]));
+    const values=runBrain(specimen,Object.assign(inputs,readJoints(specimen)));
+    if(!Object.values(values).every(Number.isFinite))throw Error('Broken inherited circuit');
+  }
+  console.log('Feedback and inheritance checks passed');
+`)(document,requestAnimationFrame);
