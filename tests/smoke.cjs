@@ -158,3 +158,13 @@ new Function('document','requestAnimationFrame',source+`
   if(scentSample(1000,80,1000,1)>=lingering*.05)throw Error('Scent did not dissipate');
   console.log('Titan gravity, shoreline, population, odour channels, persistence and decay passed');
 `)(document,requestAnimationFrame);
+
+new Function('document','requestAnimationFrame',source+`
+  const before=JSON.stringify({agents,foods,ticks,births,deaths,id,nextPart,book:[...speciesBook],scent:[...scent.field]});
+  const comparison=compareEnclosure(agents[0]);
+  if(before!==JSON.stringify({agents,foods,ticks,births,deaths,id,nextPart,book:[...speciesBook],scent:[...scent.field]}))throw Error('Enclosure modified ecosystem');
+  const first=enclosureRun(agents[0],'open'),second=enclosureRun(agents[0],'open');
+  if(JSON.stringify(first)!==JSON.stringify(second))throw Error('Enclosure not repeatable');
+  if(comparison.results.some(r=>!Number.isFinite(r.child.spent+r.parent.distance)))throw Error('Invalid enclosure metrics');
+  console.log('Isolated, repeatable parent and offspring courses passed');
+`)(document,requestAnimationFrame);
