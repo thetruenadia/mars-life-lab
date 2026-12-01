@@ -141,3 +141,20 @@ new Function('document','requestAnimationFrame',source+`
   if(speciesBook.get(hunter.species).kills!==1||!ranking().includes('W-'+hunter.species))throw Error('Missing species score');
   console.log('Passed vent, sensory, localised pain, defence and lethal bite checks');
 `)(document,requestAnimationFrame);
+
+new Function('document','requestAnimationFrame',source+`
+  for(const key of ['titanCoast','titanSea']){
+    $('mapChoice').value=key;reset();
+    const wet=WM.reduce((sum,n)=>sum+n,0);
+    if(gravity()!==1.35||!wet||(key==='titanSea'?wet!==WM.length:wet===WM.length))throw Error('Titan shoreline / gravity');
+    for(let tick=0;tick<240;tick++)step();
+    if(!agents.length||agents.some(a=>a.n.some(n=>!Number.isFinite(n.y))))throw Error('Invalid Titan habitat');
+  }
+  foods=[{x:1000,y:80,z:1000,kind:'meat'}];scent=makeScent();emitScent();
+  const start=scentSample(1000,80,1000,1);foods=[];transportScent();
+  const lingering=scentSample(1000,80,1000,1);
+  if(!(start>lingering&&lingering>0)||scentSample(1000,80,1000,0)!==0)throw Error('Meat scent persistence / channel separation');
+  for(let i=0;i<150;i++)transportScent();
+  if(scentSample(1000,80,1000,1)>=lingering*.05)throw Error('Scent did not dissipate');
+  console.log('Titan gravity, shoreline, population, odour channels, persistence and decay passed');
+`)(document,requestAnimationFrame);
