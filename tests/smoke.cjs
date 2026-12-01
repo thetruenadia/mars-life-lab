@@ -58,3 +58,23 @@ new Function('document','requestAnimationFrame',source+`
   }
   console.log('Feedback and inheritance checks passed');
 `)(document,requestAnimationFrame);
+
+new Function('document','requestAnimationFrame',source+`
+  $('foodrate').value=4;
+  for(const map of ['land','ocean','basin']){
+    $('mapChoice').value=map;
+    reset();
+    const wet=WM.reduce((sum,value)=>sum+value,0);
+    if(map==='land'&&wet!==0||map==='ocean'&&wet!==WM.length||map==='basin'&&(!wet||wet===WM.length))
+      throw Error('Incorrect shoreline on '+map);
+    if(agents.length!==12||agents.some(a=>a.n.some(n=>n.y<terrain(n.x,n.z)||
+      (map==='land'?n.y<WATER:n.y>=WATER))))throw Error('Invalid founder placement on '+map);
+    if(!foods.length)throw Error('Missing initial food on '+map);
+    foods=[];
+    for(let t=0;t<300;t++)step();
+    if(!foods.length||foods.some(f=>map==='land'&&!f.land||map==='ocean'&&f.land))
+      throw Error('Incorrect food regrowth on '+map);
+    draw();
+    console.log(map,wet,'wet cells;',foods.length,'food after regrowth check');
+  }
+`)(document,requestAnimationFrame);
