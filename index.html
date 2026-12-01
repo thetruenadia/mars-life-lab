@@ -61,6 +61,12 @@ function food(land){
       const patch=Math.floor(rnd(0,24)),angle=rnd(0,2*Math.PI),r=42*Math.sqrt(Math.random());
       x=60+hash(patch,101)*(S-120)+r*Math.cos(angle);
       z=60+hash(patch,203)*(S-120)+r*Math.sin(angle);
+    }else if(activeMap==='ocean'&&!land&&Math.random()<.72){
+      // Aquatic plants form feeding grounds across the map, with some growth
+      // between patches. Keep total production governed by the same slider.
+      const patch=Math.floor(rnd(0,32)),angle=rnd(0,2*Math.PI),r=55*Math.sqrt(Math.random());
+      x=60+hash(patch,301)*(S-120)+r*Math.cos(angle);
+      z=60+hash(patch,503)*(S-120)+r*Math.sin(angle);
     }else if(land||activeMap==="ocean"){x=rnd(8,S-8);z=rnd(8,S-8)}
     else{
       const angle=rnd(0,2*Math.PI),radius=Math.sqrt(Math.random())*510;
@@ -97,9 +103,12 @@ function inheritBrain(parent,parts){
   const inherited=new Set((parent?.links||[]).map(e=>e.from+'|'+e.to));
   const link=(from,to,w)=>links.push({from,to,w});
   if(!parent){
-    for(const [to,inputs] of [['Bend',['Food side','Rhythm']],['Lift',['Food height','Rhythm']],['Attack',['Creature near','Energy']],['Drive',['Food ahead','Food near','Rhythm']]]){
-      for(const from of inputs)link(from,to,from==='Food height'?rnd(.4,1.2):rnd(-1,1));
-    }
+    // Founders inherit a variable foraging reflex; all links can subsequently mutate.
+    for(const [from,to,weight] of [
+      ['Food side','Bend',1.65],['Rhythm','Bend',.30],['Food height','Lift',1.5],
+      ['Creature near','Attack',.4],['Energy','Attack',-.3],
+      ['Food ahead','Drive',.7],['Food near','Drive',.4],['Rhythm','Drive',.2]
+    ])link(from,to,weight*rnd(.65,1.35));
   }
   const inputs=[...senses],motors=new Set(actions);
   for(const part of parts){
@@ -218,9 +227,37 @@ if(trial?.frozen)for(const k in readings)if(!k.startsWith('Contact'))readings[k]
 const raw=[foodSide,fy,proximity,otherSide,neighbour?1-nd/a.sense:0,clamp(a.energy/150,0,1),wetHead?1:-1,phase,(delta[0]*fx+delta[1]*fy+delta[2]*fz)/len,Math.tanh(speed),trend];
 senses.forEach((id,i)=>readings[id]=raw[i]);
 const signals=runBrain(a,readings),out1=signals.Bend,out2=signals.Lift,attackSignal=signals.Attack,drive=(signals.Drive+1)*.5;
-// Two muscles bend a three-segment body; an approximate anisotropic fluid reaction creates thrust.
-let dx=head.x-tail.x,dy=head.y-tail.y,dz=head.z-tail.z,L=Math.max(1,Math.hypot(dx,dy,dz));dx/=L;dy/=L;dz/=L;let px=-dz,pz=dx,pl=Math.max(.05,Math.hypot(px,pz));px/=pl;pz/=pl;let amp=a.strength*drive, bend=out1*amp, lift=out2*amp;
-head.vx+=px*bend;head.vz+=pz*bend;head.vy+=lift;tail.vx+=px*bend;tail.vz+=pz*bend;tail.vy+=lift;mid.vx-=2*px*bend;mid.vz-=2*pz*bend;mid.vy-=2*lift;
+// Extend against the rear during one half stroke and recover against the front.
+const dx=delta[0]/len,dy=delta[1]/len,dz=delta[2]/len;
+const horizontal=Math.max(.001,Math.hypot(dx,dz)),sideX=-dz/horizontal,sideZ=dx/horizontal;
+const stroke=Math.cos(ticks*a.frequency), effort=a.strength*drive;
+const endDrag=(n,opening)=>{
+  const grip=(1+opening*stroke)*.5;
+  const resistance=n.contact?.70:n.y<waterAt(n.x,n.z)?.42:0;
+  // Stroke phase is a simple model of changing drag in water or grip on a surface.
+  const retain=1-resistance*grip;
+  n.vx*=retain;n.vy*=retain;n.vz*=retain;
+};
+endDrag(tail,1);endDrag(head,-1);
+const thrust=effort*stroke*2.6;
+const grounded=!wetHead&&(head.contact||mid.contact||tail.contact);
+const yawSpeed=(head.vx-tail.vx)*sideX+(head.vz-tail.vz)*sideZ;
+const turn=effort*out1*(grounded?4:1.8)-.10*yawSpeed;
+const pitch=grounded?0:effort*(out2-dy*.7)*1.8;
+const fxMotor=dx*thrust+sideX*turn,fyMotor=grounded?0:dy*thrust+pitch,fzMotor=dz*thrust+sideZ*turn;
+head.vx+=fxMotor;head.vy+=fyMotor;head.vz+=fzMotor;
+tail.vx-=fxMotor;tail.vy-=fyMotor;tail.vz-=fzMotor;
+// Elastic backbone resists collapsing into a ball.
+for(const axis of ['x','y','z']){
+  const offset=(head[axis]+tail[axis])*.5-mid[axis];
+  const correction=offset*.025;
+  mid['v'+axis]+=correction;
+  head['v'+axis]-=correction*.5;tail['v'+axis]-=correction*.5;
+}
+const extension=1+(grounded?.32:.22)*drive*phase;
+const foot=stroke>=0?tail:head;
+const planted=grounded&&foot.y<=terrain(foot.x,foot.z)+a.radius*1.6;
+const plantX=foot.x,plantZ=foot.z;
 let jointCost=0;
 for(let j=0;j<a.parts.length;j++){
   const part=a.parts[j];
@@ -231,11 +268,12 @@ for(const seg of bodySegments(a)){
   const wet=da>=0&&db>=0?1:da<=0&&db<=0?0:Math.max(da,db)/Math.abs(da-db);
   resistWater(seg,flowX,flowZ,wet);
 }
-for(let n of a.n){let partIndex=a.n.indexOf(n)-3,nodeRadius=a.radius*(n===head?a.headRatio:n===tail?a.tailRatio:partIndex>=0?a.parts[partIndex].size:1),waterY=waterAt(n.x,n.z),wet=n.y<waterY,drag=wet?.94:.985;if(!trial&&Math.abs(n.y-waterY)<a.radius+2&&ticks%5===0)disturb(n.x,n.z,clamp(-n.vy*.025,-.08,.08));n.vx=n.vx*drag+(wet?(1-drag)*flowX:0);n.vy=n.vy*drag-(wet?.0018:.015)+(wet&&n.y>waterY-a.radius*2?.003:0);n.vz=n.vz*drag+(wet?(1-drag)*flowZ:0);n.x+=n.vx;n.y+=n.vy;n.z+=n.vz;for(let k of ['x','y','z']){let vel='v'+k;if(n[k]<0){n[k]=0;n[vel]=Math.abs(n[vel])*.35}if(n[k]>S){n[k]=S;n[vel]=-Math.abs(n[vel])*.35}}}
+for(let n of a.n){let partIndex=a.n.indexOf(n)-3,nodeRadius=a.radius*(n===head?a.headRatio:n===tail?a.tailRatio:partIndex>=0?a.parts[partIndex].size:1),waterY=waterAt(n.x,n.z),wet=n.y<waterY,drag=wet?.94:.985;if(!trial&&Math.abs(n.y-waterY)<a.radius+2&&ticks%5===0)disturb(n.x,n.z,clamp(-n.vy*.025,-.08,.08));n.vx=n.vx*drag+(wet?(1-drag)*flowX:0);n.vy=n.vy*(grounded&&!wet?.6:drag)-(wet?.0018:.015)-(grounded&&!wet?.075:0)+(wet&&n.y>waterY-a.radius*2?.003:0);n.vz=n.vz*drag+(wet?(1-drag)*flowZ:0);n.x+=n.vx;n.y+=n.vy;n.z+=n.vz;for(let k of ['x','y','z']){let vel='v'+k;if(n[k]<0){n[k]=0;n[vel]=Math.abs(n[vel])*.35}if(n[k]>S){n[k]=S;n[vel]=-Math.abs(n[vel])*.35}}}
 // Keep adjacent segments joined with a soft positional constraint.
 for(let pass=0;pass<3;pass++){
-  constrain(a.n[0],a.n[1],a.frontLength);
-  constrain(a.n[1],a.n[2],a.rearLength);
+  constrain(a.n[0],a.n[1],a.frontLength*extension);
+  constrain(a.n[1],a.n[2],a.rearLength*extension);
+  if(planted){foot.x=plantX;foot.z=plantZ;foot.vx=0;foot.vz=0;}
   for(let j=0;j<a.parts.length;j++)constrain(a.n[a.parts[j].anchor],a.n[j+3],a.parts[j].length);
 }
 for(const n of a.n)n.contact=false;meshContacts(a);recordMovement(a);
@@ -243,7 +281,7 @@ if(trial&&wetHead){
   const after=a.n.reduce((p,n)=>[p[0]+n.x/a.n.length,p[1]+n.y/a.n.length,p[2]+n.z/a.n.length],[0,0,0]);
   trial.metrics.forward+=delta.reduce((sum,v,k)=>sum+v/len*(after[k]-centre[k]-[flowX,0,flowZ][k]),0);
 }
-const beforeCost=a.energy;let capacity=130+a.radius*8;a.energy-=a.brain.nodes.length*.00001+a.brain.links.length*.000005+jointCost*(+$('cost').value)+(head.y>WATER?(activeMap==='land'?.008:.025):.004)+(Math.abs(out1)+Math.abs(out2))*a.strength*(+$('cost').value)*.022*(a.radius/5)+a.radius*.0005+(a.frontLength+a.rearLength)*.000025+a.parts.reduce((sum,part)=>sum+part.length*part.size*part.shape,0)*.00004+a.sense*.000015;if(trial)trial.metrics.spent+=beforeCost-a.energy;if(a.attackCooldown>0)a.attackCooldown--;if(a.aggression>.62&&attackSignal>.2&&a.attackCooldown===0&&a.energy>8){let prey=null,best=a.radius+12;for(let other of agents){if(other===a)continue;let d=Math.hypot(other.n[0].x-head.x,other.n[0].y-head.y,other.n[0].z-head.z);if(d<best){best=d;prey=other}}if(prey){prey.energy-=1.5+a.radius*.3;a.energy-=2;a.attackCooldown=180;attacks++}}if(near&&Math.hypot(near.x-head.x,near.y-head.y,near.z-head.z)<=a.radius*a.headRatio+2){let pos=foods.indexOf(near);if(pos>=0){foods.splice(pos,1);a.mealsSinceBirth++;if(!trial&&near.kind==='plant')recovery.set(patchKey(near.x,near.z,near.land),ticks+recoveryTicks);if(trial)trial.metrics.meals++;else if(near.kind==='meat')meatMeals++;else plantMeals++;let nutrition=near.kind==='meat'?near.energy*(.15+.85*a.diet):38*(1-.7*a.diet);a.energy=Math.min(capacity,a.energy+nutrition)}}if(a.birthCooldown>0)a.birthCooldown--;if(!trial&&a.mealsSinceBirth>=3&&a.energy>=135&&a.age>=900&&a.birthCooldown===0&&agents.length<POPULATION_CAP){a.mealsSinceBirth=0;a.energy-=55;a.birthCooldown=1500;let child=creature(clamp(head.x+rnd(-5,5),10,S-10),clamp(head.y+rnd(-5,5),10,S-10),clamp(head.z+rnd(-5,5),10,S-10),a);agents.push(child);births++;maxgen=Math.max(maxgen,child.gen);birthLog.unshift({tick:ticks,parent:a.id,child:child.id,generation:child.gen,r0:a.radius,r1:child.radius,l0:a.frontLength+a.rearLength,l1:child.frontLength+child.rearLength,part0:a.parts.length,part1:child.parts.length,mutation:child.mutation,s0:a.strength,s1:child.strength});if(birthLog.length>6)birthLog.pop()}if(!trial&&(a.energy<=0||a.age>10000)){foods.push({x:head.x,y:head.y,z:head.z,kind:'meat',created:ticks,energy:Math.max(8,a.radius*4),land:head.y>=WATER});agents.splice(i,1);deaths++}}}
+const beforeCost=a.energy;let capacity=130+a.radius*8;a.energy-=Math.abs(thrust)*.015+a.brain.nodes.length*.00001+a.brain.links.length*.000005+jointCost*(+$('cost').value)+(head.y>WATER?(activeMap==='land'?.008:.025):.004)+(Math.abs(out1)+Math.abs(out2))*a.strength*(+$('cost').value)*.022*(a.radius/5)+a.radius*.0005+(a.frontLength+a.rearLength)*.000025+a.parts.reduce((sum,part)=>sum+part.length*part.size*part.shape,0)*.00004+a.sense*.000015;if(trial)trial.metrics.spent+=beforeCost-a.energy;if(a.attackCooldown>0)a.attackCooldown--;if(a.aggression>.62&&attackSignal>.2&&a.attackCooldown===0&&a.energy>8){let prey=null,best=a.radius+12;for(let other of agents){if(other===a)continue;let d=Math.hypot(other.n[0].x-head.x,other.n[0].y-head.y,other.n[0].z-head.z);if(d<best){best=d;prey=other}}if(prey){prey.energy-=1.5+a.radius*.3;a.energy-=2;a.attackCooldown=180;attacks++}}if(near&&Math.hypot(near.x-head.x,near.y-head.y,near.z-head.z)<=a.radius*a.headRatio+2){let pos=foods.indexOf(near);if(pos>=0){foods.splice(pos,1);a.mealsSinceBirth++;if(!trial&&near.kind==='plant')recovery.set(patchKey(near.x,near.z,near.land),ticks+recoveryTicks);if(trial)trial.metrics.meals++;else if(near.kind==='meat')meatMeals++;else plantMeals++;let nutrition=near.kind==='meat'?near.energy*(.15+.85*a.diet):38*(1-.7*a.diet);a.energy=Math.min(capacity,a.energy+nutrition)}}if(a.birthCooldown>0)a.birthCooldown--;if(!trial&&a.mealsSinceBirth>=3&&a.energy>=135&&a.age>=900&&a.birthCooldown===0&&agents.length<POPULATION_CAP){a.mealsSinceBirth=0;a.energy-=55;a.birthCooldown=1500;let child=creature(clamp(head.x+rnd(-5,5),10,S-10),clamp(head.y+rnd(-5,5),10,S-10),clamp(head.z+rnd(-5,5),10,S-10),a);agents.push(child);births++;maxgen=Math.max(maxgen,child.gen);birthLog.unshift({tick:ticks,parent:a.id,child:child.id,generation:child.gen,r0:a.radius,r1:child.radius,l0:a.frontLength+a.rearLength,l1:child.frontLength+child.rearLength,part0:a.parts.length,part1:child.parts.length,mutation:child.mutation,s0:a.strength,s1:child.strength});if(birthLog.length>6)birthLog.pop()}if(!trial&&(a.energy<=0||a.age>10000)){foods.push({x:head.x,y:head.y,z:head.z,kind:'meat',created:ticks,energy:Math.max(8,a.radius*4),land:head.y>=WATER});agents.splice(i,1);deaths++}}}
 function line(a,b){ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
 // Build 3D polygonal tubes between moving joints. Mesh coordinates are real xyz;
 // faces are projected by the same rotatable camera as the rest of the world.
@@ -262,7 +300,7 @@ let tiles=[],N=70,cell=S/N;for(let x=0;x<N;x++)for(let z=0;z<N;z++){let x0=x*cel
 // The blue shape marks the waterline. Terrain and food remain visible beneath it.
 if(activeMap!=="land"&&!renderWater()){ctx.fillStyle='#54a9bb88';ctx.beginPath();if(activeMap==='ocean'){
   [[0,0],[S,0],[S,S],[0,S]].forEach(([x,z],i)=>{const p=project(x,WATER,z);i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)});
-}else for(let j=0;j<=64;j++){let t=j*2*Math.PI/64,p=project(S/2+390*Math.cos(t),WATER,S/2+390*Math.sin(t));j?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)}ctx.closePath();ctx.fill()}ctx.strokeStyle='#a8dfdb77';for(let i=0;i<4;i++){line(floor[i],floor[(i+1)%4]);line(top[i],top[(i+1)%4]);line(floor[i],top[i])}let items=[...foods.map(o=>({o,type:'food',pos:o})),...rocks.map(o=>({o,type:'rock',pos:o})),...agents.map(o=>({o,type:'agent',pos:o.n[1]}))].sort((a,b)=>project(b.pos.x,b.pos.y,b.pos.z).depth-project(a.pos.x,a.pos.y,a.pos.z).depth);for(let item of items){let a=item.o,p=project(item.pos.x,item.type==='rock'?terrain(item.pos.x,item.pos.z):item.pos.y,item.pos.z);if(item.type==='food'){ctx.fillStyle=a.kind==='meat'?'#ef7770':a.land?'#e8bf72':'#b0e98d';ctx.beginPath();ctx.arc(p.x,p.y,Math.max(1.5,3*p.scale),0,7);ctx.fill()}else if(item.type==='rock'){ctx.fillStyle='#a37055';ctx.beginPath();ctx.ellipse(p.x,p.y-a.r*p.scale*.35,a.r*p.scale,a.r*p.scale*.55,0,0,7);ctx.fill()}else{drawBody(a);if(a===selected){ctx.strokeStyle='#ffe89c';ctx.lineWidth=2;ctx.beginPath();a.trail.forEach((v,i)=>{const p=project(v.x,v.y,v.z);if(i)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y)});ctx.stroke();let q=project(a.n[0].x,a.n[0].y,a.n[0].z);ctx.strokeStyle='#fff2b0';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(q.x,q.y,12,0,7);ctx.stroke()}}}let waterPlants=foods.filter(f=>f.kind==='plant'&&!f.land).length,landPlants=foods.filter(f=>f.kind==='plant'&&f.land).length,meatItems=foods.filter(f=>f.kind==='meat').length;$('behaviours').innerHTML=`Water plants: ${waterPlants} / ${plantLimits(+$('foodrate').value)[0]}<br>Land plants: ${landPlants} / ${plantLimits(+$('foodrate').value)[1]}<br>Meat pieces: ${meatItems}<br>Plant meals: ${plantMeals}<br>Meat meals: ${meatMeals}<br>Attacks: ${attacks}<br>On shore: ${agents.filter(a=>a.n[0].y>WATER).length}<br>Reproduction: 3 meals since birth or last offspring, age ≥900 ticks, energy ≥135, 1,500-tick recovery; cap ${POPULATION_CAP}.`;$('population').textContent=agents.length;$('foodcount').textContent=foods.length;$('generation').textContent=maxgen;$('births').textContent=births;$('deaths').textContent=deaths;$('time').textContent=ticks;let valid=FOUNDERS+births-deaths===agents.length;$('auditstatus').textContent=`${FOUNDERS} + ${births} births − ${deaths} deaths = ${agents.length} alive ${valid?'✓':'(count mismatch)'}`;let m=means();$('traitstats').innerHTML=m?`<b>Trait · founders → living</b><br>Body size: ${founderMeans.radius.toFixed(2)} → ${m.radius.toFixed(2)}<br>Muscle strength: ${founderMeans.strength.toFixed(3)} → ${m.strength.toFixed(3)}<br>Muscle rhythm: ${founderMeans.frequency.toFixed(3)} → ${m.frequency.toFixed(3)}<br>Sensing range: ${founderMeans.sense.toFixed(1)} → ${m.sense.toFixed(1)}`:'No living creatures.';$('birthlog').innerHTML=birthLog.length?birthLog.map(b=>`Tick ${b.tick}: #${b.parent} → #${b.child} (gen ${b.generation})<br>Size ${b.r0.toFixed(2)} → ${b.r1.toFixed(2)}; length ${b.l0.toFixed(1)} → ${b.l1.toFixed(1)}; segments ${b.part0} → ${b.part1} (${b.mutation}); muscle ${b.s0.toFixed(3)} → ${b.s1.toFixed(3)}`).join('<br><br>'):'No births yet.';if(selected)$('inspect').innerHTML=agents.includes(selected)?`<b>Creature #${selected.id}</b><br>Net movement: ${recentTravel(selected).toFixed(1)} body lengths in ${Math.max(0,selected.trail.length-1)*30} ticks<br>Generation ${selected.gen} · Energy ${Math.round(selected.energy)}<br>Habitat ${selected.n[0].y<WATER?"Underwater":"Air / shore"}<br>Age ${selected.age} ticks · Size ${selected.radius.toFixed(1)}<br>Diet ${selected.diet.toFixed(2)} (0 plants, 1 meat) · Aggression ${selected.aggression.toFixed(2)}<br>Muscle strength ${selected.strength.toFixed(3)} · Rhythm ${selected.frequency.toFixed(3)}<br>Food sensing range ${Math.round(selected.sense)}<br>Controller: ${a.brain.links.length} inherited connections`: 'This creature has died. Click another to inspect it.'}
+}else for(let j=0;j<=64;j++){let t=j*2*Math.PI/64,p=project(S/2+390*Math.cos(t),WATER,S/2+390*Math.sin(t));j?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)}ctx.closePath();ctx.fill()}ctx.strokeStyle='#a8dfdb77';for(let i=0;i<4;i++){line(floor[i],floor[(i+1)%4]);line(top[i],top[(i+1)%4]);line(floor[i],top[i])}let items=[...foods.map(o=>({o,type:'food',pos:o})),...rocks.map(o=>({o,type:'rock',pos:o})),...agents.map(o=>({o,type:'agent',pos:o.n[1]}))].sort((a,b)=>project(b.pos.x,b.pos.y,b.pos.z).depth-project(a.pos.x,a.pos.y,a.pos.z).depth);for(let item of items){let a=item.o,p=project(item.pos.x,item.type==='rock'?terrain(item.pos.x,item.pos.z):item.pos.y,item.pos.z);if(item.type==='food'){ctx.fillStyle=a.kind==='meat'?'#ef7770':a.land?'#e8bf72':'#b0e98d';ctx.beginPath();ctx.arc(p.x,p.y,Math.max(1.5,3*p.scale),0,7);ctx.fill()}else if(item.type==='rock'){ctx.fillStyle='#a37055';ctx.beginPath();ctx.ellipse(p.x,p.y-a.r*p.scale*.35,a.r*p.scale,a.r*p.scale*.55,0,0,7);ctx.fill()}else{drawBody(a);if(a===selected){ctx.strokeStyle='#ffe89c';ctx.lineWidth=2;ctx.beginPath();a.trail.forEach((v,i)=>{const p=project(v.x,v.y,v.z);if(i)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y)});ctx.stroke();let q=project(a.n[0].x,a.n[0].y,a.n[0].z);ctx.strokeStyle='#fff2b0';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(q.x,q.y,12,0,7);ctx.stroke()}}}let waterPlants=foods.filter(f=>f.kind==='plant'&&!f.land).length,landPlants=foods.filter(f=>f.kind==='plant'&&f.land).length,meatItems=foods.filter(f=>f.kind==='meat').length;$('behaviours').innerHTML=`Water plants: ${waterPlants} / ${plantLimits(+$('foodrate').value)[0]}<br>Land plants: ${landPlants} / ${plantLimits(+$('foodrate').value)[1]}<br>Meat pieces: ${meatItems}<br>Plant meals: ${plantMeals}<br>Meat meals: ${meatMeals}<br>Attacks: ${attacks}<br>On shore: ${agents.filter(a=>a.n[0].y>WATER).length}<br>Reproduction: 3 meals since birth or last offspring, age ≥900 ticks, energy ≥135, 1,500-tick recovery; cap ${POPULATION_CAP}.`;$('population').textContent=agents.length;$('foodcount').textContent=foods.length;$('generation').textContent=maxgen;$('births').textContent=births;$('deaths').textContent=deaths;$('time').textContent=ticks;let valid=FOUNDERS+births-deaths===agents.length;$('auditstatus').textContent=`${FOUNDERS} + ${births} births − ${deaths} deaths = ${agents.length} alive ${valid?'✓':'(count mismatch)'}`;let m=means();$('traitstats').innerHTML=m?`<b>Trait · founders → living</b><br>Body size: ${founderMeans.radius.toFixed(2)} → ${m.radius.toFixed(2)}<br>Muscle strength: ${founderMeans.strength.toFixed(3)} → ${m.strength.toFixed(3)}<br>Muscle rhythm: ${founderMeans.frequency.toFixed(3)} → ${m.frequency.toFixed(3)}<br>Sensing range: ${founderMeans.sense.toFixed(1)} → ${m.sense.toFixed(1)}`:'No living creatures.';$('birthlog').innerHTML=birthLog.length?birthLog.map(b=>`Tick ${b.tick}: #${b.parent} → #${b.child} (gen ${b.generation})<br>Size ${b.r0.toFixed(2)} → ${b.r1.toFixed(2)}; length ${b.l0.toFixed(1)} → ${b.l1.toFixed(1)}; segments ${b.part0} → ${b.part1} (${b.mutation}); muscle ${b.s0.toFixed(3)} → ${b.s1.toFixed(3)}`).join('<br><br>'):'No births yet.';if(selected)$('inspect').innerHTML=agents.includes(selected)?`<b>Creature #${selected.id}</b><br>Nearest sensed food: ${selected.signals?.['Food near']>0?Math.round(selected.sense*(1-selected.signals['Food near']))+' units':'out of range'}<br>Net movement: ${recentTravel(selected).toFixed(1)} body lengths in ${Math.max(0,selected.trail.length-1)*30} ticks<br>Generation ${selected.gen} · Energy ${Math.round(selected.energy)}<br>Habitat ${selected.n[0].y<WATER?"Underwater":"Air / shore"}<br>Age ${selected.age} ticks · Size ${selected.radius.toFixed(1)}<br>Diet ${selected.diet.toFixed(2)} (0 plants, 1 meat) · Aggression ${selected.aggression.toFixed(2)}<br>Muscle strength ${selected.strength.toFixed(3)} · Rhythm ${selected.frequency.toFixed(3)}<br>Food sensing range ${Math.round(selected.sense)}<br>Controller: ${a.brain.links.length} inherited connections`: 'This creature has died. Click another to inspect it.'}
 // Local resistance on an immersed tapered segment. Projected areas use the
 // same radii, polygon side count and stretched cross-section as its mesh.
 function resistWater(segment, currentX, currentZ, wetFraction) {
