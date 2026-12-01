@@ -109,3 +109,35 @@ new Function('document','requestAnimationFrame',source+`
     }
   }finally{Math.random=nativeRandom}
 `)(document,requestAnimationFrame);
+
+new Function('document','requestAnimationFrame',source+`
+  $('mapChoice').value='ocean';reset();
+  if(!vents.length||!vents.every(v=>depthOf(v.y)>120)||!foods.some(f=>f.vent))throw Error('Deep vent habitat missing');
+  if(!vents.some(v=>chemicalAt(v.x,v.y+8,v.z)>.5))throw Error('Vent chemical signal missing');
+  for(let i=0;i<100;i++)ventFood();
+  if(foods.some(f=>f.vent&&(f.y<=terrain(f.x,f.z)||chemicalAt(f.x,f.y,f.z)<=0)))throw Error('Invalid plume food');
+  const [hunter,victim]=agents;
+  agents=[hunter,victim];foods=[];
+  victim.n=[node(85,50,100),node(97,50,100),node(109,50,100)];
+  hunter.n=[node(110,50,101),node(122,50,101),node(134,50,101)];
+  const hit=biteContact(hunter,victim);
+  if(hit?.site!=='Tail')throw Error('Bite failed to localise to tail');
+  hunter.n[0].vx=.8;
+  const sense=senseWorld(victim);
+  if(sense.other||sense.sound<=0||sense.hearing<=sense.sight)throw Error('Behind-target hearing and sight mismatch');
+  bite(hunter,victim,hit);
+  const pain=painSignals(victim);
+  if(pain.intensity<=0||pain.ahead>=0||victim.wound.site!=='Tail')throw Error('Directional pain missing');
+  victim.aggression=0;defence(victim,pain,{Attack:0});
+  if(victim.response!=='Flight')throw Error('Expected flight');
+  victim.aggression=1;defence(victim,pain,{Attack:1});
+  if(victim.response!=='Fight')throw Error('Expected fight');
+  ticks+=500;defence(victim,painSignals(victim),{Attack:1});
+  if(victim.response!=='Foraging')throw Error('Pain did not decay');
+  victim.health=1;hunter.attackCooldown=0;bite(hunter,victim,hit);bite(hunter,victim,hit);
+  step();
+  if(kills!==1||hunter.kills!==1||deaths!==1||agents.includes(victim)||foods.filter(f=>f.kind==='meat').length!==1)
+    throw Error('Kill/death accounting failed');
+  if(speciesBook.get(hunter.species).kills!==1||!ranking().includes('W-'+hunter.species))throw Error('Missing species score');
+  console.log('Passed vent, sensory, localised pain, defence and lethal bite checks');
+`)(document,requestAnimationFrame);
