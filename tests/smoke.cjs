@@ -78,3 +78,34 @@ new Function('document','requestAnimationFrame',source+`
     console.log(map,wet,'wet cells;',foods.length,'food after regrowth check');
   }
 `)(document,requestAnimationFrame);
+
+
+// A meal starts outside bite range and off the animal's heading. Each founder
+// gets a fresh target, a still environment and the same time budget to reach it.
+new Function('document','requestAnimationFrame',source+`
+  const nativeRandom=Math.random;
+  let seed=42;
+  Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  try{
+    $('current').value=0;
+    for(const map of ['land','ocean','basin']){
+      $('mapChoice').value=map;
+      reset();
+      let hits=0;
+      for(let i=0;i<12;i++){
+        const x=S/2,z=S/2,y=map==='land'?terrain(x,z)+6:60;
+        const a=creature(x,y,z);
+        agents=[a];
+        const head=a.n[0],tail=a.n[2];
+        const angle=Math.atan2(head.z-tail.z,head.x-tail.x)+(i%2?1:-1)*.8;
+        const tx=x+45*Math.cos(angle),tz=z+45*Math.sin(angle);
+        foods=[{x:tx,z:tz,y:map==='land'?terrain(tx,tz)+4:y,land:map==='land',kind:'plant'}];
+        const trial={metrics:{spent:0,meals:0,forward:0}};
+        for(let t=0;t<650&&foods.length;t++)step(trial);
+        hits+=trial.metrics.meals;
+      }
+      if(hits<(map==='land'?2:9))throw Error('Founders struggle to reach off-axis food on '+map+': '+hits+'/12');
+      console.log(map,hits,'of 12 targets reached');
+    }
+  }finally{Math.random=nativeRandom}
+`)(document,requestAnimationFrame);
