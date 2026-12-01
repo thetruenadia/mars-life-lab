@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Observatory interface checks</title>
+<h1>Observatory interface checks</h1><pre id="result">Checking…</pre>
+<iframe title="Isolated test habitat" src="../index.html?map=titanSea" width="1366" height="768"></iframe>
+<script>
+const frame=document.querySelector('iframe'), result=document.querySelector('pre');
+frame.onload=async()=>{
+  const win=frame.contentWindow,doc=frame.contentDocument;
+  const element=id=>doc.getElementById(id), click=id=>element(id).click();
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const check=(condition,name)=>{if(!condition)throw Error(name);result.textContent+='\nPASS '+name};
+  try{
+    await wait(400);click('pause');
+    check(element('runstate').textContent.includes('Paused'),'Pause');
+    click('tabCreature');click('cycle');await wait(400);click('follow');await wait(400);
+    check(element('follow').getAttribute('aria-pressed')==='true'&&element('vitals').querySelector('progress').max>0,'Follow and live vitals');
+    click('deepView');check(element('deepView').textContent==='Surface view','Depth toggle');
+    for(const [width,height] of [[1366,768],[390,844],[768,700],[1024,635],[320,600]]){
+      frame.width=width;frame.height=height;await wait(150);
+      const rect=node=>node.getBoundingClientRect();
+      const viewport=rect(element('world')),side=rect(doc.querySelector('aside')),right=doc.documentElement.clientWidth;
+      check(width<=780?side.top>=viewport.bottom-1:side.left>=viewport.right-1,'Inspector placement at '+width);
+      check(doc.documentElement.scrollWidth<=right&&rect(element('fullscreen')).right<=right&&rect(element('pause')).left>=0,'Toolbar fits at '+width);
+      for(const name of ['Species','Evolution','World','Overview','Creature']){click('tab'+name);if(element('page'+name).hidden)throw Error(name+' tab failed')}
+    }
+    click('tabWorld');element('mapChoice').value='titanCoast';click('reset');await wait(200);
+    check(element('mapName').textContent.includes('coast')&&element('physicsNote').textContent.includes('1.35'),'Titan coast reset and gravity');
+    click('shock');check(element('foodrate').value==='1','Food shortage');
+    click('pause');await wait(700);check(Number(element('time').textContent)>0,'Time advances on resume');
+    result.textContent+='\nComplete';
+  }catch(error){result.textContent+='\nFAIL '+error.message}
+};
+</script></html>
