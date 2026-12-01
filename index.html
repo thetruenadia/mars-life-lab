@@ -276,10 +276,10 @@ function drawScent(){
 function senseWorld(a){
   const h=a.n[0],t=a.n[2],hx=h.x-t.x,hy=h.y-t.y,hz=h.z-t.z;
   const len=Math.hypot(hx,hy,hz)||1,flat=Math.hypot(hx,hz)||1;
-  const sight=a.sense*Math.max(.22,Math.exp(-depthOf(h.y)/180)),smell=a.sense*.3,hearing=a.sense*1.6;
+  const sight=a.sense*Math.max(.22,Math.exp(-depthOf(h.y)/180)),smell=a.sense*.3,hearing=a.sense*1.6*(a.hearingGain??1);
   const side=(x,z,d)=>(hx*z-hz*x)/(flat*(d||1));
   let seen=null,dist=sight,other=null,nd=sight,odour=0,odourSide=0,sound=0,soundSide=0,meal=null,mouth=mouthReach(a);
-  const visible=(dx,dy,dz,d)=>d<=mouthReach(a)||((hx*dx+hy*dy+hz*dz)/(len*(d||1))>-.35);
+  const visible=(dx,dy,dz,d)=>d<=mouthReach(a)||((hx*dx+hy*dy+hz*dz)/(len*(d||1))>(a.visionCone??-.35));
   for(const f of foods){
     if(f.kind==='meat'&&a.diet<.15)continue;
     const x=f.x-h.x,y=f.y-h.y,z=f.z-h.z,d2=x*x+y*y+z*z;
@@ -290,7 +290,7 @@ function senseWorld(a){
   }
   const lx=-hz/flat*smell,lz=hx/flat*smell;
   const left=scentSample(h.x-lx,h.y,h.z-lz,a.diet),right=scentSample(h.x+lx,h.y,h.z+lz,a.diet);
-  odour=Math.max(left,right,scentSample(h.x,h.y,h.z,a.diet));
+  odour=clamp(Math.max(left,right,scentSample(h.x,h.y,h.z,a.diet))*(a.smellGain??1),0,1);
   odourSide=clamp((right-left)*4,-1,1);
   for(const b of agents){
     if(b===a||b.health<=0||b.energy<=0)continue;
@@ -302,7 +302,7 @@ function senseWorld(a){
   }
   return {seen,dist,other,nd,sight,smell,hearing,meal,odour,odourSide,sound,soundSide,chem:chemicalAt(h.x,h.y,h.z)};
 }
-function mouthReach(a){return a.radius*a.headRatio+2}
+function mouthReach(a){return a.radius*a.headRatio*(a.mouthScale??1)+2}
 function sensorDisplay(a){
   const s=a.perception;if(!s)return '';
   const meter=(name,value,range)=>'<label style="display:block">'+name+' · '+Math.round(range)+' units <meter min="0" max="1" value="'+value+'"></meter> '+Math.round(value*100)+'%</label>';
@@ -411,10 +411,12 @@ function plantLimits(level){const scale=[0,.12,.22,.55,1,1,1,1,1][level];return 
 function creature(x,y,z,parent){
 let mutate=(v,scale,min,max)=>clamp(v+rnd(-scale,scale),min,max),ang=rnd(0,6.28),rr=parent?mutate(parent.radius,.3,3,7):rnd(4,6);
 let frontLength=parent?mutate(parent.frontLength,1.5,6,22):12,rearLength=parent?mutate(parent.rearLength,1.5,6,22):12,headRatio=parent?mutate(parent.headRatio,.12,.55,1.8):1,tailRatio=parent?mutate(parent.tailRatio,.12,.4,1.6):1;
+const gene=(key,base,spread,lo,hi)=>parent?mutate(parent[key]??base,spread,lo,hi):rnd(Math.max(lo,base-spread*2),Math.min(hi,base+spread*2));
+const abilities={mouthScale:gene('mouthScale',1,.12,.45,1.8),visionCone:gene('visionCone',-.35,.18,-.85,.85),smellGain:gene('smellGain',1,.2,.2,2.5),hearingGain:gene('hearingGain',1,.2,.25,2.4),metabolism:gene('metabolism',.68,.09,.3,1.3),turnPower:gene('turnPower',1,.18,.35,2.5),liftPower:gene('liftPower',1,.22,.2,3),lifespan:gene('lifespan',10000,900,3500,24000)};
 let parts=parent?parent.parts.map(part=>({...part,signal:0})):[],mutation='none';
-if(parent&&Math.random()<.22){let roll=Math.random();if(roll<.48||!parts.length){let part={key:++nextPart,anchor:Math.floor(rnd(0,3+parts.length)),angle:rnd(-Math.PI,Math.PI),elevation:rnd(-1,1),length:rnd(5,20),size:rnd(.4,1.3),shape:rnd(.35,2.4),sides:Math.floor(rnd(3,10)),taper:rnd(.15,1.7),phase:rnd(-Math.PI,Math.PI)};parts.push(part);mutation=`added segment on ${part.anchor<3?'body':'segment'} ${part.anchor+1}, length ${part.length.toFixed(1)}`}else if(roll<.65&&parts.length){let index=Math.floor(rnd(0,parts.length)),removed=new Set([index+3]);for(let j=index+1;j<parts.length;j++)if(removed.has(parts[j].anchor))removed.add(j+3);let map=new Map([[0,0],[1,1],[2,2]]),kept=[];for(let j=0;j<parts.length;j++)if(!removed.has(j+3)){map.set(j+3,kept.length+3);kept.push({...parts[j],anchor:map.get(parts[j].anchor)})}let count=parts.length-kept.length;parts=kept;mutation=`removed ${count} segment${count===1?'':'s'} including branches`}else if(parts.length){let index=Math.floor(rnd(0,parts.length)),part=parts[index];if(Math.random()<.35)part.anchor=Math.floor(rnd(0,3+index));part.angle=mutate(part.angle,.8,-Math.PI,Math.PI);part.elevation=mutate(part.elevation,.3,-1.3,1.3);part.length=mutate(part.length,4,3,28);part.size=mutate(part.size,.25,.25,2);part.shape=mutate(part.shape,.4,.25,3);part.sides=clamp(Math.round(part.sides+rnd(-2,2)),3,12);part.taper=mutate(part.taper,.35,.05,2);mutation='altered a segment’s attachment or shape'}}
+if(parent&&Math.random()<.22){let roll=Math.random();if(roll<.48||!parts.length){let part={key:++nextPart,anchor:Math.floor(rnd(0,3+parts.length)),angle:rnd(-Math.PI,Math.PI),elevation:Math.asin(rnd(-1,1)),length:rnd(4,15),motorTilt:rnd(-Math.PI,Math.PI),size:rnd(.25,.85),shape:rnd(.65,1.5),sides:Math.floor(rnd(3,10)),taper:rnd(.15,1.7),phase:rnd(-Math.PI,Math.PI)};parts.push(part);mutation=`added segment on ${part.anchor<3?'body':'segment'} ${part.anchor+1}, length ${part.length.toFixed(1)}`}else if(roll<.65&&parts.length){let index=Math.floor(rnd(0,parts.length)),removed=new Set([index+3]);for(let j=index+1;j<parts.length;j++)if(removed.has(parts[j].anchor))removed.add(j+3);let map=new Map([[0,0],[1,1],[2,2]]),kept=[];for(let j=0;j<parts.length;j++)if(!removed.has(j+3)){map.set(j+3,kept.length+3);kept.push({...parts[j],anchor:map.get(parts[j].anchor)})}let count=parts.length-kept.length;parts=kept;mutation=`removed ${count} segment${count===1?'':'s'} including branches`}else if(parts.length){let index=Math.floor(rnd(0,parts.length)),part=parts[index];if(Math.random()<.35)part.anchor=Math.floor(rnd(0,3+index));part.angle=mutate(part.angle,.8,-Math.PI,Math.PI);part.elevation=mutate(part.elevation,.5,-Math.PI/2,Math.PI/2);part.motorTilt=mutate(part.motorTilt??0,.5,-Math.PI,Math.PI);part.length=mutate(part.length,4,3,28);part.size=mutate(part.size,.12,.15,1.15);part.shape=mutate(part.shape,.2,.5,1.8);part.sides=clamp(Math.round(part.sides+rnd(-2,2)),3,12);part.taper=mutate(part.taper,.2,.08,1.1);mutation='altered a segment’s attachment or shape'}}
 let nodes=[node(x,y,z),node(x-Math.cos(ang)*frontLength,y,z-Math.sin(ang)*frontLength),node(x-Math.cos(ang)*(frontLength+rearLength),y,z-Math.sin(ang)*(frontLength+rearLength))];for(let part of parts){let base=nodes[part.anchor],theta=ang+part.angle;nodes.push(node(base.x+Math.cos(theta)*Math.cos(part.elevation)*part.length,base.y+Math.sin(part.elevation)*part.length,base.z+Math.sin(theta)*Math.cos(part.elevation)*part.length))}
-return{species:speciesOf(parent,parts,rr),health:40+3*rr,kills:0,trail:[],mealsSinceBirth:0,id:++id,n:nodes,radius:rr,frontLength,rearLength,headRatio,tailRatio,parts,mutation,brain:inheritBrain(parent?.brain,parts),diet:parent?mutate(parent.diet,.08,0,1):rnd(0,1),aggression:parent?mutate(parent.aggression,.09,0,1):rnd(0,1),attackCooldown:0,birthCooldown:parent?600:0,frequency:parent?mutate(parent.frequency,.006,.012,.09):rnd(.025,.065),strength:parent?mutate(parent.strength,.008,.015,.13):rnd(.04,.09),energy:parent?55:rnd(90,120),age:0,gen:parent?parent.gen+1:1,hue:parent?mutate(parent.hue,8,0,360):rnd(0,360),sense:parent?mutate(parent.sense,8,40,150):rnd(75,120)}}
+return{...abilities,species:speciesOf(parent,parts,rr),health:40+3*rr,kills:0,trail:[],mealsSinceBirth:0,id:++id,n:nodes,radius:rr,frontLength,rearLength,headRatio,tailRatio,parts,mutation,brain:inheritBrain(parent?.brain,parts),diet:parent?mutate(parent.diet,.08,0,1):rnd(0,1),aggression:parent?mutate(parent.aggression,.09,0,1):rnd(0,1),attackCooldown:0,birthCooldown:parent?600:0,frequency:parent?mutate(parent.frequency,.006,.012,.09):rnd(.025,.065),strength:parent?mutate(parent.strength,.008,.015,.13):rnd(.04,.09),energy:parent?38:rnd(30,48),age:0,gen:parent?parent.gen+1:1,hue:parent?mutate(parent.hue,8,0,360):rnd(0,360),sense:parent?mutate(parent.sense,18,25,280):rnd(55,150)}}
 function spawnFounder(){
   if(activeMap==='basin')return creature(rnd(S/2-95,S/2+95),rnd(30,90),rnd(S/2-95,S/2+95));
   // Start near a separate patch of available food when the habitat has plants.
@@ -483,8 +485,8 @@ endDrag(tail,1);endDrag(head,-1);
 const thrust=effort*stroke*2.6;
 const grounded=!wetHead&&(head.contact||mid.contact||tail.contact);
 const yawSpeed=(head.vx-tail.vx)*sideX+(head.vz-tail.vz)*sideZ;
-const turn=effort*out1*(grounded?4:1.8)-.10*yawSpeed;
-const pitch=grounded?0:effort*(out2-dy*.7)*1.8;
+const turn=effort*out1*(a.turnPower??1)*(grounded?4:1.8)-.10*yawSpeed;
+const pitch=grounded?0:effort*(out2-dy*.7)*1.8*(a.liftPower??1);
 const fxMotor=dx*thrust+sideX*turn,fyMotor=grounded?0:dy*thrust+pitch,fzMotor=dz*thrust+sideZ*turn;
 head.vx+=fxMotor;head.vy+=fyMotor;head.vz+=fzMotor;
 tail.vx-=fxMotor;tail.vy-=fyMotor;tail.vz-=fzMotor;
@@ -522,7 +524,7 @@ if(trial&&wetHead){
   const after=a.n.reduce((p,n)=>[p[0]+n.x/a.n.length,p[1]+n.y/a.n.length,p[2]+n.z/a.n.length],[0,0,0]);
   trial.metrics.forward+=delta.reduce((sum,v,k)=>sum+v/len*(after[k]-centre[k]-[flowX,0,flowZ][k]),0);
 }
-const beforeCost=a.energy;let capacity=130+a.radius*8;a.energy-=Math.abs(thrust)*.015+a.brain.nodes.length*.00001+a.brain.links.length*.000005+jointCost*(+$('cost').value)+(head.y>WATER?(activeMap==='land'?.008:.025):.004)+(Math.abs(out1)+Math.abs(out2))*a.strength*(+$('cost').value)*.022*(a.radius/5)+a.radius*.0005+(a.frontLength+a.rearLength)*.000025+a.parts.reduce((sum,part)=>sum+part.length*part.size*part.shape,0)*.00004+a.sense*.000015;if(trial)trial.metrics.spent+=beforeCost-a.energy;if(a.attackCooldown>0)a.attackCooldown--;if(!trial&&a.response!=='Flight'&&(a.response==='Fight'||(a.aggression>.62&&attackSignal>.2))&&a.attackCooldown===0&&a.energy>8){
+const beforeCost=a.energy;let capacity=130+a.radius*8;a.energy-=(a.metabolism??.68)*(Math.abs(thrust)*.015+a.brain.nodes.length*.00001+a.brain.links.length*.000005+jointCost*(+$('cost').value)+(head.y>WATER?(activeMap==='land'?.008:.025):.004)+(Math.abs(out1)+Math.abs(out2))*a.strength*(+$('cost').value)*.022*(a.radius/5)+a.radius*.0005+(a.frontLength+a.rearLength)*.000025+a.parts.reduce((sum,part)=>sum+part.length*part.size*part.shape,0)*.00004+a.sense*.000015);if(trial)trial.metrics.spent+=beforeCost-a.energy;if(a.attackCooldown>0)a.attackCooldown--;if(!trial&&a.response!=='Flight'&&(a.response==='Fight'||(a.aggression>.62&&attackSignal>.2))&&a.attackCooldown===0&&a.energy>8){
   let prey=null,hit=null;
   for(const other of agents){
     if(other===a||other.health<=0||other.energy<=0)continue;
@@ -530,7 +532,7 @@ const beforeCost=a.energy;let capacity=130+a.radius*8;a.energy-=Math.abs(thrust)
     if(h&&(!hit||h.gap<hit.gap)){prey=other;hit=h}
   }
   if(prey)bite(a,prey,hit);
-}{const near=perception.meal||perception.seen;if(near&&Math.hypot(near.x-head.x,near.y-head.y,near.z-head.z)<=a.radius*a.headRatio+2){let pos=foods.indexOf(near);if(pos>=0){foods.splice(pos,1);a.mealsSinceBirth++;if(!trial&&near.kind==='plant')recovery.set(patchKey(near.x,near.z,near.land),ticks+recoveryTicks);if(trial)trial.metrics.meals++;else if(near.kind==='meat')meatMeals++;else plantMeals++;let nutrition=near.kind==='meat'?near.energy*(.15+.85*a.diet):38*(1-.7*a.diet);a.energy=Math.min(capacity,a.energy+nutrition)}}}if(a.birthCooldown>0)a.birthCooldown--;if(!trial&&a.mealsSinceBirth>=3&&a.energy>=135&&a.age>=900&&a.birthCooldown===0&&agents.length<POPULATION_CAP){a.mealsSinceBirth=0;a.energy-=55;a.birthCooldown=1500;let child=creature(clamp(head.x+rnd(-5,5),10,S-10),clamp(head.y+rnd(-5,5),openSea()?terrain(head.x,head.z)+3:10,S-10),clamp(head.z+rnd(-5,5),10,S-10),a);agents.push(child);genealogy.push({id:child.id,parent:a.id,gen:child.gen});speciesBook.get(child.species).births++;births++;maxgen=Math.max(maxgen,child.gen);birthLog.unshift({tick:ticks,parent:a.id,child:child.id,generation:child.gen,r0:a.radius,r1:child.radius,l0:a.frontLength+a.rearLength,l1:child.frontLength+child.rearLength,part0:a.parts.length,part1:child.parts.length,mutation:child.mutation,s0:a.strength,s1:child.strength});if(birthLog.length>6)birthLog.pop()}if(!trial&&(a.energy<=0||a.age>10000))removeDead(i);
+}{const near=perception.meal||perception.seen;if(near&&Math.hypot(near.x-head.x,near.y-head.y,near.z-head.z)<=mouthReach(a)){let pos=foods.indexOf(near);if(pos>=0){foods.splice(pos,1);a.mealsSinceBirth++;if(!trial&&near.kind==='plant')recovery.set(patchKey(near.x,near.z,near.land),ticks+recoveryTicks);if(trial)trial.metrics.meals++;else if(near.kind==='meat')meatMeals++;else plantMeals++;let nutrition=near.kind==='meat'?near.energy*(.15+.85*a.diet):38*(1-.7*a.diet);a.energy=Math.min(capacity,a.energy+nutrition)}}}if(a.birthCooldown>0)a.birthCooldown--;if(!trial&&a.mealsSinceBirth>=3&&a.energy>=135&&a.age>=900&&a.birthCooldown===0&&agents.length<POPULATION_CAP){a.mealsSinceBirth=0;a.energy-=55;a.birthCooldown=1500;let child=creature(clamp(head.x+rnd(-5,5),10,S-10),clamp(head.y+rnd(-5,5),openSea()?terrain(head.x,head.z)+3:10,S-10),clamp(head.z+rnd(-5,5),10,S-10),a);agents.push(child);genealogy.push({id:child.id,parent:a.id,gen:child.gen});speciesBook.get(child.species).births++;births++;maxgen=Math.max(maxgen,child.gen);birthLog.unshift({tick:ticks,parent:a.id,child:child.id,generation:child.gen,r0:a.radius,r1:child.radius,l0:a.frontLength+a.rearLength,l1:child.frontLength+child.rearLength,part0:a.parts.length,part1:child.parts.length,mutation:child.mutation,s0:a.strength,s1:child.strength});if(birthLog.length>6)birthLog.pop()}if(!trial&&(a.energy<=0||a.age>(a.lifespan??10000)))removeDead(i);
 }
 if(!trial){
   for(let i=agents.length-1;i>=0;i--)if(agents[i].health<=0)removeDead(i);
@@ -548,6 +550,12 @@ function segmentMesh(a,b,r0,r1,sides,ratio,hue,faces){let geo=segmentGeometry(a,
 // model is approximate: faces between vertices and segment-segment contact are not solved.
 function meshContacts(creature){for(let seg of bodySegments(creature)){let geo=segmentGeometry(seg.a,seg.b,seg.r0,seg.r1,seg.sides,seg.ratio);if(!geo)continue;for(let endpoint=0;endpoint<2;endpoint++){let node=endpoint?seg.b:seg.a,verts=endpoint?geo.B:geo.A,up=0,px=0,py=0,pz=0,hits=0;for(let vert of verts){let pen=terrain(vert.x,vert.z)-vert.y;if(pen>up)up=pen;for(let rock of rocks){let cx=rock.x,cy=terrain(rock.x,rock.z)+rock.y,cz=rock.z,dx=vert.x-cx,dy=vert.y-cy,dz=vert.z-cz,d=Math.hypot(dx,dy,dz);if(d<rock.r&&d>.0001){let push=rock.r-d;px+=dx/d*push;py+=dy/d*push;pz+=dz/d*push;hits++}}}if(hits||up>0)node.contact=true;if(up>0){node.y+=up;node.vy=Math.max(0,node.vy)*.12;node.vx*=.84;node.vz*=.84}if(hits){node.x+=px/hits;node.y+=py/hits;node.z+=pz/hits;node.vx*=.7;node.vy*=.7;node.vz*=.7}}}}
 
+function drawMouth(a){
+  const h=a.n[0],b=a.n[1],d=Math.hypot(h.x-b.x,h.y-b.y,h.z-b.z)||1;
+  const r=a.radius*a.headRatio,front={x:h.x+(h.x-b.x)/d*r*.55,y:h.y+(h.y-b.y)/d*r*.55,z:h.z+(h.z-b.z)/d*r*.55};
+  const q=project(front.x,front.y,front.z),radius=Math.max(1.4,r*(a.mouthScale??1)*q.scale*.62);
+  ctx.fillStyle='#29191d';ctx.strokeStyle='#e7b49c';ctx.lineWidth=.8;ctx.beginPath();ctx.ellipse(q.x,q.y,radius,radius*.65,0,0,Math.PI*2);ctx.fill();ctx.stroke();
+}
 function drawBody(a){let faces=[];for(let seg of bodySegments(a))segmentMesh(seg.a,seg.b,seg.r0,seg.r1,seg.sides,seg.ratio,a.hue,faces);faces.sort((a,b)=>b.depth-a.depth);for(let face of faces){ctx.fillStyle=face.color;ctx.beginPath();face.ps.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));ctx.closePath();ctx.fill()}}
 
 
@@ -581,7 +589,7 @@ function drawSenses(a){
     ctx.strokeStyle=colour;ctx.lineWidth=1.5;ctx.beginPath();let last=false;
     for(let i=0;i<=96;i++){
       const t=i*Math.PI/48,xx=Math.cos(t),zz=Math.sin(t);
-      const visible=name!=='Sight'||(dx*xx+dz*zz)/len>-.35;
+      const visible=name!=='Sight'||(dx*xx+dz*zz)/len>(a.visionCone??-.35);
       const p=project(h.x+range*xx,h.y,h.z+range*zz);
       if(visible){if(last)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y)}last=visible;
     }ctx.stroke();
@@ -643,7 +651,7 @@ if(foodIcons){
  ctx.save();ctx.translate(p.x,p.y);ctx.scale(scale,scale);ctx.fillStyle=color;ctx.fill(path);ctx.restore();
 }}else if(item.type==='rock'){const r=a.r*p.scale,g=ctx.createLinearGradient(p.x-r,p.y-r,p.x+r,p.y+r*.4);
 g.addColorStop(0,ocean?'#66878a':'#a18270');g.addColorStop(.45,ocean?'#344f56':'#6c584b');g.addColorStop(1,ocean?'#142a33':'#3f3834');ctx.fillStyle=g;
-ctx.beginPath();for(let j=0;j<9;j++){const angle=j*2*Math.PI/9,v=.83+.23*hash(a.x,j);const x=p.x+r*v*Math.cos(angle),y=p.y+r*(v*.65*Math.sin(angle)-.28);if(j)ctx.lineTo(x,y);else ctx.moveTo(x,y)}ctx.closePath();ctx.fill()}else{drawBody(a);if(a===selected){ctx.strokeStyle='#ffe89c';ctx.lineWidth=2;ctx.beginPath();a.trail.forEach((v,i)=>{const p=project(v.x,v.y,v.z);if(i)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y)});ctx.stroke();let q=project(a.n[0].x,a.n[0].y,a.n[0].z);ctx.strokeStyle='#fff2b0';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(q.x,q.y,12,0,7);ctx.stroke()}}}ctx.globalAlpha=1;if(selected&&agents.includes(selected))drawSenses(selected);
+ctx.beginPath();for(let j=0;j<9;j++){const angle=j*2*Math.PI/9,v=.83+.23*hash(a.x,j);const x=p.x+r*v*Math.cos(angle),y=p.y+r*(v*.65*Math.sin(angle)-.28);if(j)ctx.lineTo(x,y);else ctx.moveTo(x,y)}ctx.closePath();ctx.fill()}else{drawBody(a);drawMouth(a);if(a===selected){ctx.strokeStyle='#ffe89c';ctx.lineWidth=2;ctx.beginPath();a.trail.forEach((v,i)=>{const p=project(v.x,v.y,v.z);if(i)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y)});ctx.stroke();let q=project(a.n[0].x,a.n[0].y,a.n[0].z);ctx.strokeStyle='#fff2b0';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(q.x,q.y,12,0,7);ctx.stroke()}}}ctx.globalAlpha=1;if(selected&&agents.includes(selected))drawSenses(selected);
 const now=performance.now();
 if(now-lastReadout<120&&selected===readoutSelection)return;
 lastReadout=now;readoutSelection=selected;
@@ -676,11 +684,16 @@ function resistWater(segment, currentX, currentZ, wetFraction) {
 }
 function strokeJoint(body,index,signal){
   const part=body.parts[index], joint=body.n[part.anchor], tip=body.n[index+3];
-  const dx=tip.x-joint.x,dz=tip.z-joint.z,len=Math.hypot(dx,dz);
-  const fx=len>.001?-dz/len:1,fz=len>.001?dx/len:0;
+  const dx=tip.x-joint.x,dy=tip.y-joint.y,dz=tip.z-joint.z,len=Math.hypot(dx,dy,dz)||1;
+  const flat=Math.hypot(dx,dz)||1,tilt=part.motorTilt??0;
+  const side=[-dz/flat,0,dx/flat],up=[-dx*dy/(len*flat),flat/len,-dz*dy/(len*flat)];
+  const axis=side.map((v,i)=>v*Math.cos(tilt)+up[i]*Math.sin(tilt));
   const force=signal*body.strength;
-  const relativeSpeed=(tip.vx-joint.vx)*fx+(tip.vz-joint.vz)*fz;
-  tip.vx+=fx*force;tip.vz+=fz*force;joint.vx-=fx*force;joint.vz-=fz*force;
+  let relativeSpeed=0;
+  for(const [i,key] of ['x','y','z'].entries()){
+    const velocity='v'+key;relativeSpeed+=(tip[velocity]-joint[velocity])*axis[i];
+    tip[velocity]+=axis[i]*force;joint[velocity]-=axis[i]*force;
+  }
   part.signal=signal;
   return Math.abs(force)*.025+Math.abs(force*(relativeSpeed+force))*.1;
 }
@@ -804,7 +817,7 @@ $('findLimb').onclick=()=>{
   $('feedbackResult').textContent='';showGenome(selected);
 };
 $('feedback').onclick=compareFeedback;$('limbPicker').onchange=e=>{inspectedLimb=e.target.value;showGenome(selected)};
-function showGenome(a){let living=a&&agents.includes(a),gen=$('genetics'),brain=$('brain');$('sensorReadings').innerHTML=living?'<h2>Senses · W-'+a.species+'</h2>'+sensorDisplay(a)+'<p>Kills '+a.kills+' · Smell samples food and meat traces at the head and two lateral probes. Purple in Layers shows traces throughout the habitat.</p>':'';const vitals=$('vitals');vitals.hidden=!living;
+function showGenome(a){let living=a&&agents.includes(a),gen=$('genetics'),brain=$('brain');$('sensorReadings').innerHTML=living?'<h2>Senses · W-'+a.species+'</h2>'+sensorDisplay(a)+'<p>Mouth '+(a.mouthScale??1).toFixed(2)+' · Hearing '+(a.hearingGain??1).toFixed(2)+' · Smell '+(a.smellGain??1).toFixed(2)+' · Metabolism '+(a.metabolism??.68).toFixed(2)+'</p><p>Kills '+a.kills+' · Smell samples food and meat traces at the head and two lateral probes. Purple in Layers shows traces throughout the habitat.</p>':'';const vitals=$('vitals');vitals.hidden=!living;
 if(living){
  const capacity=130+8*a.radius,maximumHealth=40+3*a.radius;
  const bar=(name,value,max)=>'<label>'+name+' <strong>'+Math.round(value)+' / '+Math.round(max)+'</strong><progress aria-label="'+name+'" value="'+value+'" max="'+max+'"></progress></label>';
@@ -865,9 +878,9 @@ for(const key of ['radius','strength','frequency','diet'])$('design'+key).oninpu
 };
 $('mutateDesign').onclick=()=>{
   if(!design){$('cloneDesign').click();if(!design)return}
-  const anchor=Math.floor(rnd(0,design.n.length)),base=design.n[anchor],angle=rnd(0,Math.PI*2),elevation=rnd(-1.3,1.3),length=rnd(5,28);
+  const anchor=Math.floor(rnd(0,design.n.length)),base=design.n[anchor],angle=rnd(0,Math.PI*2),elevation=Math.asin(rnd(-1,1)),length=rnd(4,15);
   const key=Math.max(0,...design.parts.map(p=>p.key))+1;
-  design.parts.push({key,anchor,angle,elevation,length,size:rnd(.3,1.7),shape:rnd(.3,3),sides:Math.floor(rnd(3,11)),taper:rnd(.1,1.5),phase:rnd(-Math.PI,Math.PI),signal:0});
+  design.parts.push({key,anchor,angle,elevation,length,motorTilt:rnd(-Math.PI,Math.PI),size:rnd(.25,.85),shape:rnd(.65,1.5),sides:Math.floor(rnd(3,11)),taper:rnd(.1,1.5),phase:rnd(-Math.PI,Math.PI),signal:0});
   design.n.push(node(base.x+Math.cos(angle)*Math.cos(elevation)*length,base.y+Math.sin(elevation)*length,base.z+Math.sin(angle)*Math.cos(elevation)*length));paintDesign();
 };
 $('introduceDesign').onclick=()=>{
